@@ -736,7 +736,7 @@ dependencies = [
  "log",
  "plain",
  "serde",
- "tar-no-std",
+ "tar-no-std 0.5.0",
  "time",
  "toml",
 ]
@@ -1518,6 +1518,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tar-no-std"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c282541bcce537197b72bfdd8528af1069b1eb9edc35c46f76cd5399b5cf5e5"
+dependencies = [
+ "bitflags 2.13.2",
+ "log",
+ "num-traits",
+]
+
+[[package]]
 name = "tempfile"
 version = "3.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1664,7 +1675,7 @@ dependencies = [
  "rftrace-frontend",
  "serde",
  "shell-words",
- "tar-no-std",
+ "tar-no-std 0.6.0",
  "tempfile",
  "thiserror",
  "time",

@@ -65,7 +65,7 @@ virtio-bindings = "~0.2.7"
 vm-fdt = "0.3"
 vm-memory = { version = "0.18", features = ["backend-mmap"] }
 uuid = { version = "1.23.2", features = ["fast-rng", "v4"]}
-tar-no-std = "0.5"
+tar-no-std = "0.6"
 async-channel = "2.5.0"
 futures-lite = "2.6.1"
 event-listener = "5.4.1"
