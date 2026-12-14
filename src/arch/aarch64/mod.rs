@@ -212,6 +212,21 @@ pub(crate) fn virt_to_phys(
 	Ok(pte.address() + (addr.as_u64() & !((!0u64) << PAGE_BITS)))
 }
 
+/// Returns the end of the memory that is identity mapped at boot.
+///
+/// The kernel places its physical frame bitmap in the first free frames after `image_end`, and
+/// writes to it before it sets up its own mappings. The bitmap takes a bit more than one bit per
+/// frame, so we reserve two.
+fn boot_mapping_end(mem: &MmapMemory, image_end: GuestPhysAddr) -> GuestPhysAddr {
+	let bitmap_size = (mem.size() as u64 / SIZE_4KIB / 4).align_up(SIZE_4KIB);
+	let mem_end = mem.guest_addr() + mem.size();
+
+	(image_end.align_up(SIZE_4KIB) + bitmap_size).min(mem_end)
+}
+
+/// Sets up the boot page tables.
+///
+/// `length` is the size of the loaded images, starting from the guest address.
 pub(crate) fn init_guest_mem(mem: &mut MmapMemory, layout: &Aarch64MemoryLayout, length: u64) {
 	const PT_SIZE: usize = 512 * size_of::<u64>();
 	assert!(mem.guest_addr() + mem.size() >= layout.pgt_address() + PT_SIZE);
@@ -249,9 +264,7 @@ pub(crate) fn init_guest_mem(mem: &mut MmapMemory, layout: &Aarch64MemoryLayout,
 	}
 
 	for frame_addr in (layout.guest_address().align_down(SIZE_4KIB).as_u64()
-		..(layout.guest_address() + length)
-			.align_up(SIZE_4KIB)
-			.as_u64())
+		..boot_mapping_end(mem, layout.guest_address() + length).as_u64())
 		.step_by(SIZE_4KIB as usize)
 	{
 		let frame_addr_usz = frame_addr as usize;
@@ -437,5 +450,67 @@ impl Display for Aarch64MemoryLayout {
 			"guest_heap:        {:12x}",
 			self.kernel().0.addr + self.kernel_len
 		)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	const MIB: usize = 1024 * 1024;
+
+	/// Initializes a guest and returns its memory, page table address and image end.
+	fn init_guest(
+		memory_size: usize,
+		kernel_len: usize,
+	) -> (MmapMemory, GuestPhysAddr, GuestPhysAddr) {
+		let guest_address = GuestPhysAddr::new(0x1_0000_0000);
+		let layout = Aarch64MemoryLayout {
+			guest_address,
+			kernel_address: guest_address + Aarch64MemoryLayout::KERNEL_OFFSET,
+			kernel_len,
+		};
+		let mut mem = MmapMemory::new(memory_size, guest_address, false, false);
+		let image_end = layout.kernel().0.end();
+		init_guest_mem(&mut mem, &layout, image_end - guest_address);
+
+		(mem, layout.pgt_address(), image_end)
+	}
+
+	fn is_identity_mapped(mem: &MmapMemory, pgt: GuestPhysAddr, addr: GuestPhysAddr) -> bool {
+		virt_to_phys(GuestVirtAddr::new(addr.as_u64()), mem, pgt).is_ok_and(|phys| phys == addr)
+	}
+
+	#[test]
+	fn frame_bitmap_is_mapped() {
+		// The kernel stores 64 bytes of bitmap and a 2 byte counter per 2 MiB block. Unaligned
+		// memory can touch one more block than its size suggests.
+		const BITMAP_BYTES_PER_BLOCK: usize = 64 + 2;
+
+		for memory_size in [32 * MIB, 64 * MIB, 1024 * MIB, 16 * 1024 * MIB] {
+			for kernel_len in [0xb_8000, 0xb_8130] {
+				let (mem, pgt, image_end) = init_guest(memory_size, kernel_len);
+				let bitmap_start = image_end.align_up(SIZE_4KIB);
+				let bitmap_size = (memory_size / (2 * MIB) + 1) * BITMAP_BYTES_PER_BLOCK;
+
+				for offset in (0..bitmap_size).step_by(PAGE_SIZE).chain([bitmap_size - 1]) {
+					assert!(
+						is_identity_mapped(&mem, pgt, bitmap_start + offset),
+						"offset {offset:#x} is not mapped with {memory_size:#x} B of memory",
+					);
+				}
+			}
+		}
+	}
+
+	#[test]
+	fn boot_mapping_stays_in_guest_memory() {
+		let memory_size = 2 * MIB;
+		let kernel_len = memory_size - Aarch64MemoryLayout::KERNEL_OFFSET as usize;
+		let (mem, pgt, image_end) = init_guest(memory_size, kernel_len);
+
+		assert_eq!(image_end, mem.guest_addr() + mem.size());
+		assert!(is_identity_mapped(&mem, pgt, image_end - SIZE_4KIB));
+		assert!(!is_identity_mapped(&mem, pgt, image_end));
 	}
 }
