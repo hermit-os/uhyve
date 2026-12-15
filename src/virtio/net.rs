@@ -35,7 +35,8 @@ use crate::{
 };
 
 const VIRTIO_NET_HEADER_SZ: usize = mem::size_of::<virtio_net_hdr_v1>();
-const RX_FRAME_CAPACITY: usize = UHYVE_NET_MTU + VIRTIO_NET_HEADER_SZ;
+const ETHERNET_HEADER_SZ: usize = 14;
+const RX_FRAME_CAPACITY: usize = UHYVE_NET_MTU + ETHERNET_HEADER_SZ + VIRTIO_NET_HEADER_SZ;
 
 // maximum blocking time for a network read
 const UHYVE_NET_READ_TIMEOUT: u16 = 250;
@@ -825,4 +826,28 @@ pub fn send_available_packets(
 	queue.enable_notification(&mem.mem)?;
 
 	Ok(true)
+}
+
+// A datagram preserves TAP's one-read-per-frame behavior without a network interface.
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn receive_full_mtu_ethernet_frame() {
+	use std::os::{fd::OwnedFd, unix::net::UnixDatagram};
+
+	use crate::net::tap::read_file_with_timeout;
+
+	let (tx, rx) = UnixDatagram::pair().unwrap();
+	let mut rx = File::from(OwnedFd::from(rx));
+	let mut frame = [0u8; VIRTIO_NET_HEADER_SZ + libc::ETH_HLEN as usize + UHYVE_NET_MTU];
+	*frame.last_mut().unwrap() = 0x5a;
+	tx.send(&frame).unwrap();
+
+	let mut buf = [0u8; RX_FRAME_CAPACITY];
+	let len = read_file_with_timeout(&mut rx, &mut buf, UHYVE_NET_READ_TIMEOUT).unwrap();
+	assert_eq!(len, frame.len());
+	prepare_rx_frame(&mut buf[..len], false);
+	assert_eq!(
+		&buf[VIRTIO_NET_HEADER_SZ..len],
+		&frame[VIRTIO_NET_HEADER_SZ..]
+	);
 }
